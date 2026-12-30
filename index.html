@@ -1,8 +1,15 @@
 <!doctype html>
 <!--
-    Dummy bank for testing the LRS redirect flow (the ICICI Money2World path) in pgbillpaywebapp.
-    It is NOT a bank and moves no money. Checkout's mock order sends the investor here with
-    order_id, bank, inr, usd and return_url; the buttons send them back to return_url with:
+    Dummy bank for testing the LRS bank redirect step (next_action REDIRECT) in pgbillpaywebapp.
+    It is NOT a bank and moves no money. Checkout's mock backend opens this page in a new tab with
+    order_id, bank, inr, usd, return_url and, optionally, webhook_url.
+    return_url is checkout's bank return page (/checkout/xb/lrs/return). It tells the checkout
+    tab the bank is done and closes this tab.
+    webhook_url stands in for the bank's server-to-server webhook. With the mock backend it is
+    /checkout/xb/lrs/mock-api/bank-webhook?session_id=..., which records the result on the
+    session. With a real backend it is left out, because the bank calls the backend itself.
+    A button first calls webhook_url (if given) with status, then sends the investor back to
+    return_url with:
         order_id  the order this payment was for
         status    SUCCESS | FAILED
         bank      the bank code, if one was passed in
@@ -146,6 +153,9 @@
                     'http://10.0.2.2:3000',
                     'https://tapering-clerical-concept.ngrok-free.dev'
                 ];
+                var RETURN_PATH = /\/xb\/lrs\/return$/;
+                var WEBHOOK_PATH = /\/xb\/lrs\/mock-api\/bank-webhook$/;
+                var WEBHOOK_TIMEOUT_MS = 3000;
                 function isAllowedOrigin(url) {
                     if (LOCAL_ORIGINS.indexOf(url.origin) !== -1) return true;
                     return (
@@ -153,15 +163,30 @@
                         /(^|\.)cashfree\.(com|net)$/.test(url.hostname)
                     );
                 }
-                function safeReturnUrl() {
+                function safeUrl(param, path) {
                     try {
-                        var url = new URL(q.get('return_url') || '');
+                        var url = new URL(q.get(param) || '');
                         if (!isAllowedOrigin(url)) return null;
-                        if (!/\/xb\/lrs\/return$/.test(url.pathname)) return null;
+                        if (!path.test(url.pathname)) return null;
                         return url;
                     } catch (e) {
                         return null;
                     }
+                }
+
+                // The mock webhook only records the result; a failure here shows up in checkout
+                // as the payment not being confirmed. Bounded so a stuck request can't trap the investor.
+                function callWebhook(status) {
+                    var url = safeUrl('webhook_url', WEBHOOK_PATH);
+                    if (!url) return Promise.resolve();
+                    url.searchParams.set('status', status);
+                    var call = fetch(url.toString(), { mode: 'no-cors', keepalive: true }).catch(
+                        function () {}
+                    );
+                    var timeout = new Promise(function (resolve) {
+                        setTimeout(resolve, WEBHOOK_TIMEOUT_MS);
+                    });
+                    return Promise.race([call, timeout]);
                 }
 
                 function showError(message) {
@@ -171,9 +196,13 @@
                 }
 
                 function backToCheckout(status) {
-                    var url = safeReturnUrl();
+                    var url = safeUrl('return_url', RETURN_PATH);
                     if (!url) {
                         showError('Missing or unsupported return_url, so there is nowhere to go back to.');
+                        return;
+                    }
+                    if (q.get('webhook_url') && !safeUrl('webhook_url', WEBHOOK_PATH)) {
+                        showError('Unsupported webhook_url, so the result cannot be recorded.');
                         return;
                     }
                     url.searchParams.set('order_id', orderId);
@@ -182,8 +211,10 @@
                     if (status === 'SUCCESS') {
                         url.searchParams.set('bank_ref', 'DUMMY' + String(Date.now()).slice(-7));
                     }
-                    // replace: Back must not land on the finished bank page.
-                    location.replace(url.toString());
+                    callWebhook(status).then(function () {
+                        // replace: Back must not land on the finished bank page.
+                        location.replace(url.toString());
+                    });
                 }
 
                 var rows = [
