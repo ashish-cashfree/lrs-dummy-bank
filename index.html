@@ -3,8 +3,8 @@
     Dummy bank for testing the LRS bank redirect step (next_action REDIRECT) in pgbillpaywebapp.
     It is NOT a bank and moves no money. Checkout's mock backend opens this page in a new tab with
     order_id, bank, inr, usd, return_url and, optionally, webhook_url.
-    return_url is checkout's bank return page (/checkout/xb/lrs/return). It tells the checkout
-    tab the bank is done and closes this tab.
+    return_url is checkout's LRS page (/checkout/xb/lrs?bank_return=1), which reads the result
+    from checkout's backend. /checkout/xb/lrs/return, the older return page, is still accepted.
     webhook_url stands in for the bank's server-to-server webhook. With the mock backend it is
     /checkout/xb/lrs/mock-api/bank-webhook?session_id=..., which records the result on the
     session. With a real backend it is left out, because the bank calls the backend itself.
@@ -153,7 +153,7 @@
                     'http://10.0.2.2:3000',
                     'https://tapering-clerical-concept.ngrok-free.dev'
                 ];
-                var RETURN_PATH = /\/xb\/lrs\/return$/;
+                var RETURN_PATH = /\/xb\/lrs(\/return)?$/;
                 var WEBHOOK_PATH = /\/xb\/lrs\/mock-api\/bank-webhook$/;
                 var WEBHOOK_TIMEOUT_MS = 3000;
                 function isAllowedOrigin(url) {
